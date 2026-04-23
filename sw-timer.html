@@ -1,0 +1,531 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<title>SW Timer</title>
+<link href="https://fonts.googleapis.com/css2?family=Teko:wght@400;600;700&family=Share+Tech+Mono&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg: #0a0a0a;
+    --panel: #111;
+    --border: #222;
+    --accent: #e8ff00;
+    --accent2: #ff4400;
+    --green: #00ff88;
+    --text: #f0f0f0;
+    --muted: #444;
+    --mono: 'Share Tech Mono', monospace;
+    --ui: 'Teko', sans-serif;
+  }
+
+  * { margin:0; padding:0; box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  html,body { height:100%; background:var(--bg); font-family:var(--ui); color:var(--text); overflow:hidden; }
+
+  /* Noise texture overlay */
+  body::before {
+    content:''; position:fixed; inset:0; pointer-events:none; z-index:0;
+    background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 256 256' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='noise'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23noise)' opacity='0.04'/%3E%3C/svg%3E");
+    opacity: 0.4;
+  }
+
+  .app {
+    position:fixed; inset:0;
+    padding-top:env(safe-area-inset-top,0px);
+    padding-bottom:env(safe-area-inset-bottom,0px);
+    display:flex; flex-direction:column; align-items:center;
+    z-index:1;
+  }
+
+  /* ── Header ── */
+  .header {
+    width:100%; padding:16px 24px 0;
+    display:flex; align-items:baseline; justify-content:space-between;
+    flex-shrink:0;
+  }
+  .header h1 {
+    font-size:clamp(28px,8vw,42px); font-weight:700;
+    letter-spacing:4px; text-transform:uppercase;
+    color:var(--accent); line-height:1;
+  }
+  .header .sub {
+    font-family:var(--mono); font-size:10px;
+    color:var(--muted); letter-spacing:2px; text-transform:uppercase;
+  }
+
+  /* ── Big time display ── */
+  .time-block {
+    flex-shrink:0;
+    display:flex; flex-direction:column; align-items:center;
+    margin-top:10px;
+    position:relative;
+  }
+
+  .time-display {
+    font-family:var(--mono);
+    font-size:clamp(72px,22vw,120px);
+    line-height:1;
+    color:var(--text);
+    letter-spacing:-2px;
+    transition:color 0.3s, text-shadow 0.3s;
+    position:relative; z-index:1;
+  }
+  .time-display.running {
+    color:var(--accent);
+    text-shadow: 0 0 40px rgba(232,255,0,0.4), 0 0 80px rgba(232,255,0,0.15);
+  }
+  .time-display.countdown-mode {
+    color:var(--accent2);
+    text-shadow: 0 0 40px rgba(255,68,0,0.5);
+  }
+  .time-display.finished {
+    color:var(--accent2);
+    animation: flashEnd 0.5s ease-in-out 4;
+  }
+  @keyframes flashEnd { 0%,100%{opacity:1} 50%{opacity:0.2} }
+
+  .ms-display {
+    font-family:var(--mono);
+    font-size:clamp(20px,6vw,32px);
+    color:var(--muted);
+    letter-spacing:4px;
+    margin-top:-4px;
+    transition:color 0.3s;
+  }
+  .ms-display.running { color:rgba(232,255,0,0.5); }
+
+  /* Progress bar */
+  .progress-wrap {
+    width:90%; max-width:360px;
+    height:4px; background:var(--border);
+    border-radius:2px; margin-top:14px;
+    overflow:hidden; flex-shrink:0;
+  }
+  .progress-bar {
+    height:100%; width:0%;
+    background:var(--accent);
+    border-radius:2px;
+    transition:width 0.1s linear, background 0.5s;
+    box-shadow: 0 0 8px var(--accent);
+  }
+  .progress-bar.warning { background:var(--accent2); box-shadow:0 0 8px var(--accent2); }
+
+  /* ── Status ── */
+  .status-row {
+    display:flex; align-items:center; gap:8px;
+    margin-top:12px; flex-shrink:0;
+  }
+  .status-led {
+    width:8px; height:8px; border-radius:50%;
+    background:var(--muted); transition:all 0.3s;
+  }
+  .status-led.active { background:var(--green); box-shadow:0 0 10px var(--green); animation:pulse 1s infinite; }
+  .status-led.countdown { background:var(--accent2); box-shadow:0 0 10px var(--accent2); animation:pulse 0.4s infinite; }
+  .status-led.done { background:var(--accent2); box-shadow:0 0 10px var(--accent2); }
+  @keyframes pulse { 0%,100%{opacity:1} 50%{opacity:0.3} }
+
+  .status-text {
+    font-family:var(--mono); font-size:11px;
+    letter-spacing:3px; text-transform:uppercase;
+    color:var(--muted); transition:color 0.3s;
+  }
+  .status-text.active { color:var(--green); }
+  .status-text.countdown { color:var(--accent2); }
+  .status-text.done { color:var(--accent2); }
+
+  /* ── Spoken word display ── */
+  .spoken-word {
+    font-size:clamp(18px,5vw,26px); font-weight:600;
+    letter-spacing:3px; text-transform:uppercase;
+    color:var(--accent); min-height:32px;
+    margin-top:8px; flex-shrink:0;
+    opacity:0; transition:opacity 0.15s;
+    text-shadow: 0 0 20px rgba(232,255,0,0.6);
+  }
+  .spoken-word.visible { opacity:1; }
+
+  /* ── Buttons ── */
+  .btn-grid {
+    display:grid;
+    grid-template-columns:1fr 1fr;
+    gap:12px;
+    width:100%; padding:0 20px;
+    margin-top:auto;
+    padding-bottom:12px;
+    flex-shrink:0;
+  }
+
+  .btn {
+    height:clamp(64px,16vw,80px);
+    border-radius:4px;
+    border:1.5px solid var(--border);
+    background:var(--panel);
+    font-family:var(--ui);
+    font-size:clamp(16px,5vw,22px);
+    font-weight:700;
+    letter-spacing:2px;
+    text-transform:uppercase;
+    cursor:pointer;
+    color:var(--muted);
+    transition:all 0.12s;
+    display:flex; flex-direction:column;
+    align-items:center; justify-content:center;
+    gap:2px;
+    position:relative; overflow:hidden;
+  }
+  .btn::after {
+    content:''; position:absolute; inset:0;
+    background:currentColor; opacity:0; transition:opacity 0.12s;
+  }
+  .btn:active::after { opacity:0.1; }
+  .btn:active { transform:scale(0.97); }
+
+  .btn-sub {
+    font-family:var(--mono); font-size:9px;
+    letter-spacing:2px; opacity:0.5; font-weight:400;
+    text-transform:uppercase;
+  }
+
+  .btn-start {
+    color:var(--accent);
+    border-color:rgba(232,255,0,0.3);
+    background: linear-gradient(135deg, #111 0%, #1a1a00 100%);
+  }
+  .btn-start:hover { box-shadow:0 0 20px rgba(232,255,0,0.12); }
+  .btn-start:disabled { opacity:0.3; pointer-events:none; }
+
+  .btn-delay {
+    color:var(--accent2);
+    border-color:rgba(255,68,0,0.3);
+    background: linear-gradient(135deg, #111 0%, #1a0800 100%);
+  }
+  .btn-delay:hover { box-shadow:0 0 20px rgba(255,68,0,0.12); }
+  .btn-delay:disabled { opacity:0.3; pointer-events:none; }
+
+  .btn-stop {
+    color:#fff;
+    border-color:rgba(255,255,255,0.15);
+  }
+  .btn-stop:disabled { opacity:0.3; pointer-events:none; }
+
+  .btn-reset {
+    color:var(--muted);
+    border-color:var(--border);
+  }
+
+  /* ── Hint ── */
+  .hint {
+    font-family:var(--mono); font-size:10px;
+    color:var(--muted); letter-spacing:2px;
+    text-align:center; padding:0 20px 8px;
+    flex-shrink:0;
+  }
+
+  /* Countdown overlay number */
+  .cd-overlay {
+    position:fixed; inset:0; pointer-events:none; z-index:10;
+    display:flex; align-items:center; justify-content:center;
+    opacity:0; transition:opacity 0.2s;
+  }
+  .cd-overlay.show { opacity:1; }
+  .cd-num {
+    font-family:var(--ui); font-size:clamp(120px,40vw,220px);
+    font-weight:700; color:var(--accent2);
+    text-shadow:0 0 60px rgba(255,68,0,0.6);
+    animation:cdPop 1s ease-out forwards;
+  }
+  @keyframes cdPop {
+    0%   { transform:scale(1.4); opacity:1; }
+    70%  { transform:scale(0.95); opacity:1; }
+    100% { transform:scale(0.9); opacity:0; }
+  }
+</style>
+</head>
+<body>
+<div class="app">
+
+  <div class="header">
+    <h1>SW Timer</h1>
+    <div class="sub">Streetworkout</div>
+  </div>
+
+  <div class="time-block">
+    <div class="time-display" id="timeDisplay">00</div>
+    <div class="ms-display"   id="msDisplay">.00</div>
+  </div>
+
+  <div class="progress-wrap">
+    <div class="progress-bar" id="progressBar"></div>
+  </div>
+
+  <div class="status-row">
+    <div class="status-led"  id="statusLed"></div>
+    <div class="status-text" id="statusText">Gotowy</div>
+  </div>
+
+  <div class="spoken-word" id="spokenWord"></div>
+
+  <div class="btn-grid">
+    <button class="btn btn-start" id="btnStart" onclick="doStart()">
+      ▶ Start
+      <span class="btn-sub">natychmiast</span>
+    </button>
+    <button class="btn btn-delay" id="btnDelay" onclick="doDelayedStart()">
+      ⏱ Start
+      <span class="btn-sub">za 5 sekund</span>
+    </button>
+    <button class="btn btn-stop" id="btnStop" onclick="doStop()" disabled>
+      ■ Stop
+      <span class="btn-sub">zatrzymaj</span>
+    </button>
+    <button class="btn btn-reset" id="btnReset" onclick="doReset()">
+      ↺ Reset
+      <span class="btn-sub">wyzeruj</span>
+    </button>
+  </div>
+
+  <div class="hint">max 100 sekund · auto-stop</div>
+</div>
+
+<!-- Countdown overlay -->
+<div class="cd-overlay" id="cdOverlay">
+  <div class="cd-num" id="cdNum"></div>
+</div>
+
+<script>
+  // ── Polish TTS numbers ──
+  const ONES = ['','jeden','dwa','trzy','cztery','pięć','sześć','siedem','osiem','dziewięć',
+                'dziesięć','jedenaście','dwanaście','trzynaście','czternaście','piętnaście',
+                'szesnaście','siedemnaście','osiemnaście','dziewiętnaście'];
+  const TENS = ['','','dwadzieścia','trzydzieści','czterdzieści','pięćdziesiąt',
+                'sześćdziesiąt','siedemdziesiąt','osiemdziesiąt','dziewięćdziesiąt'];
+
+  function numberToPolish(n) {
+    if(n < 20) return ONES[n];
+    const d1 = Math.floor(n/10);
+    const d2 = n % 10;
+    if(d2 === 0) return TENS[d1]; // 20, 30, 40... po polsku
+    return ONES[d1] + ' ' + ONES[d2]; // 21 = "dwa jeden"
+  }
+
+  // ── TTS ──
+  let ttsVoice = null;
+
+  function loadVoices() {
+    const voices = speechSynthesis.getVoices();
+    // Prefer Polish voice
+    ttsVoice = voices.find(v=>v.lang.startsWith('pl')) || voices.find(v=>v.lang.startsWith('en')) || null;
+  }
+  speechSynthesis.onvoiceschanged = loadVoices;
+  loadVoices();
+
+  function speak(text, rate=1.8, pitch=1.0) {
+    speechSynthesis.cancel();
+    const u = new SpeechSynthesisUtterance(text);
+    u.lang = 'pl-PL';
+    if(ttsVoice) u.voice = ttsVoice;
+    u.rate = rate;
+    u.pitch = pitch;
+    u.volume = 1;
+    speechSynthesis.speak(u);
+    showWord(text);
+  }
+
+  function speakNow(text, rate=1.3, pitch=1.0) {
+    speak(text, rate, pitch);
+  }
+
+  function speakWhistle() {
+    // Syntetyczny gwizdek przez AudioContext
+    try {
+      const ctx = new (window.AudioContext||window.webkitAudioContext)();
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.connect(gain); gain.connect(ctx.destination);
+      osc.type='sine'; osc.frequency.setValueAtTime(1800,ctx.currentTime);
+      osc.frequency.exponentialRampToValueAtTime(1400,ctx.currentTime+0.3);
+      gain.gain.setValueAtTime(0.8,ctx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.001,ctx.currentTime+0.35);
+      osc.start(ctx.currentTime); osc.stop(ctx.currentTime+0.35);
+    } catch(e){}
+  }
+
+  function showWord(text) {
+    spokenWord.textContent = text;
+    spokenWord.classList.add('visible');
+    clearTimeout(wordTimer);
+    wordTimer = setTimeout(()=>spokenWord.classList.remove('visible'), 800);
+  }
+
+  // ── Timer state ──
+  let elapsed = 0, startTime = 0, rafId = null;
+  let running = false, countingDown = false;
+  let lastSpokenSecond = -1, countdownTimer = null, wordTimer = null;
+  const MAX_SEC = 100;
+
+  const timeDisplay = document.getElementById('timeDisplay');
+  const msDisplay   = document.getElementById('msDisplay');
+  const progressBar = document.getElementById('progressBar');
+  const statusLed   = document.getElementById('statusLed');
+  const statusText  = document.getElementById('statusText');
+  const spokenWord  = document.getElementById('spokenWord');
+  const btnStart    = document.getElementById('btnStart');
+  const btnDelay    = document.getElementById('btnDelay');
+  const btnStop     = document.getElementById('btnStop');
+  const cdOverlay   = document.getElementById('cdOverlay');
+  const cdNum       = document.getElementById('cdNum');
+
+  function pad(n,z=2){return String(Math.floor(n)).padStart(z,'0');}
+
+  function draw(ms) {
+    const totalSec = ms/1000;
+    const sec = Math.floor(totalSec);
+    const cs  = Math.floor((ms%1000)/10);
+    timeDisplay.textContent = sec < 100 ? pad(sec) : '100';
+    msDisplay.textContent   = '.' + pad(cs);
+    // Progress
+    const pct = Math.min(100, (totalSec/MAX_SEC)*100);
+    progressBar.style.width = pct+'%';
+    progressBar.classList.toggle('warning', pct>=80);
+  }
+
+  function tick() {
+    elapsed = Date.now() - startTime;
+
+    // Auto-stop at 100s
+    if(elapsed >= MAX_SEC*1000) {
+      elapsed = MAX_SEC*1000;
+      draw(elapsed);
+      finishTimer();
+      return;
+    }
+
+    draw(elapsed);
+
+    // Speak each second
+    const sec = Math.floor(elapsed/1000);
+    if(sec > 0 && sec !== lastSpokenSecond) {
+      lastSpokenSecond = sec;
+      speakSecond(sec);
+    }
+
+    rafId = requestAnimationFrame(tick);
+  }
+
+  function speakSecond(sec) {
+    const word = numberToPolish(sec);
+    speak(word, 1.6);
+  }
+
+  function setStatus(state, text) {
+    statusLed.className  = 'status-led'  + (state?' '+state:'');
+    statusText.className = 'status-text' + (state?' '+state:'');
+    statusText.textContent = text;
+  }
+
+  function setButtons(isRunning) {
+    btnStart.disabled = isRunning;
+    btnDelay.disabled = isRunning;
+    btnStop.disabled  = !isRunning;
+  }
+
+  function launchTimer() {
+    running = true;
+    lastSpokenSecond = -1;
+    startTime = Date.now() - elapsed;
+    speakWhistle();
+    setTimeout(()=>speakNow('start', 1.2, 1.1), 100);
+    timeDisplay.classList.remove('countdown-mode','finished');
+    timeDisplay.classList.add('running');
+    msDisplay.classList.add('running');
+    setStatus('active','Działa');
+    setButtons(true);
+    rafId = requestAnimationFrame(tick);
+  }
+
+  function doStart() {
+    if(running||countingDown) return;
+    launchTimer();
+  }
+
+  function doDelayedStart() {
+    if(running||countingDown) return;
+    countingDown = true;
+    setButtons(true);
+    setStatus('countdown','Odliczam…');
+    timeDisplay.classList.add('countdown-mode');
+    let n = 5;
+    runCountdown(n);
+  }
+
+  function runCountdown(n) {
+    if(!countingDown) return;
+    // Show big overlay number
+    cdNum.textContent = n;
+    cdOverlay.classList.add('show');
+    // Remove after animation
+    clearTimeout(countdownTimer);
+    countdownTimer = setTimeout(()=>cdOverlay.classList.remove('show'), 900);
+
+    // Speak the number
+    speak(numberToPolish(n), 1.3, 1.0);
+
+    if(n > 1) {
+      countdownTimer = setTimeout(()=>runCountdown(n-1), 1000);
+    } else {
+      // After 1 → wait 1s → launch
+      countdownTimer = setTimeout(()=>{
+        countingDown = false;
+        timeDisplay.classList.remove('countdown-mode');
+        launchTimer();
+      }, 1000);
+    }
+  }
+
+  function doStop() {
+    if(!running) return;
+    cancelAnimationFrame(rafId); rafId=null;
+    running = false;
+    speechSynthesis.cancel();
+    speakNow('stop', 1.1, 0.9);
+    setStatus('','Zatrzymany');
+    setButtons(false);
+    timeDisplay.classList.remove('running');
+    msDisplay.classList.remove('running');
+  }
+
+  function finishTimer() {
+    cancelAnimationFrame(rafId); rafId=null;
+    running = false;
+    speechSynthesis.cancel();
+    speakWhistle();
+    setTimeout(()=>speakNow('sto — koniec!', 1.0, 1.1), 200);
+    setStatus('done','Ukończono!');
+    setButtons(false);
+    timeDisplay.classList.remove('running');
+    timeDisplay.classList.add('finished');
+    msDisplay.classList.remove('running');
+  }
+
+  function doReset() {
+    // Stop everything
+    cancelAnimationFrame(rafId); rafId=null;
+    clearTimeout(countdownTimer);
+    speechSynthesis.cancel();
+    running=false; countingDown=false;
+    elapsed=0; lastSpokenSecond=-1;
+    draw(0);
+    timeDisplay.className='time-display';
+    msDisplay.className='ms-display';
+    progressBar.style.width='0%';
+    progressBar.classList.remove('warning');
+    cdOverlay.classList.remove('show');
+    spokenWord.classList.remove('visible');
+    setStatus('','Gotowy');
+    setButtons(false);
+  }
+
+  draw(0);
+</script>
+</body>
+</html>
